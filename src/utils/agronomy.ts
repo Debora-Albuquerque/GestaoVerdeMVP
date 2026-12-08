@@ -365,7 +365,7 @@ export function classifyGuidedWizardReport(input: {
   };
 }
 
-export interface AiAgronomicAnalysis {
+export interface LocalAgronomicAnalysis {
   pragaDoenca: string;
   contagemPopulosional: string;
   tratamentoAtual: string;
@@ -374,14 +374,14 @@ export interface AiAgronomicAnalysis {
   recomendacaoSolucao: string;
 }
 
-export interface AiAnalysisResponse {
-  analysis: AiAgronomicAnalysis;
-  provider: 'openrouter' | 'fallback';
+export interface LocalAnalysisResponse {
+  analysis: LocalAgronomicAnalysis;
+  provider: 'local';
   warning?: string;
 }
 
-export function mapAiEfficiencyToInternal(
-  raw: AiAgronomicAnalysis['eficiencia'] | string
+export function mapAnalysisEfficiencyToInternal(
+  raw: LocalAgronomicAnalysis['eficiencia'] | string
 ): TreatmentEfficiency {
   const norm = normalizeText(String(raw || ''));
   if (norm.includes('ineficiente')) return 'ineficiente';
@@ -389,7 +389,7 @@ export function mapAiEfficiencyToInternal(
   return 'parcial';
 }
 
-function buildLocalAiAnalysis(text: string): AiAnalysisResponse {
+function buildLocalAnalysis(text: string): LocalAnalysisResponse {
   const classification = classifyFieldReport(text);
   const efficiency = classifyEfficiencyFromSpeech(text) ?? 'parcial';
   const normalized = normalizeText(text);
@@ -425,42 +425,19 @@ function buildLocalAiAnalysis(text: string): AiAnalysisResponse {
         classification.suggestedSolution ||
         'Monitorar o canteiro nas próximas 24h e registrar a evolução da área afetada.',
     },
-    provider: 'fallback',
+    provider: 'local',
     warning:
       'Análise local por palavras-chave (sem IA generativa). Valide a recomendação com um profissional agrônomo.',
   };
 }
 
-export async function analisarRelatoComIA(
-  textoDoRelato: string,
-  microarea?: string
-): Promise<AiAnalysisResponse> {
+export async function analisarRelatoLocal(textoDoRelato: string): Promise<LocalAnalysisResponse> {
   const cleanText = textoDoRelato.trim();
   if (cleanText.length < 3) {
-    throw new Error('Informe ou grave pelo menos 3 caracteres antes de analisar com IA.');
+    throw new Error('Informe ou grave pelo menos 3 caracteres antes de analisar o relato.');
   }
 
-  if (import.meta.env.MODE === 'github-pages') {
-    return buildLocalAiAnalysis(cleanText);
-  }
-
-  const response = await fetch('/api/analyze-report', {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-    },
-    body: JSON.stringify({
-      textoDoRelato: cleanText,
-      microarea,
-    }),
-  });
-
-  if (!response.ok) {
-    const errBody = (await response.json().catch(() => ({}))) as { error?: string };
-    throw new Error(errBody.error || `Falha ao analisar relato (${response.status}).`);
-  }
-
-  return (await response.json()) as AiAnalysisResponse;
+  return buildLocalAnalysis(cleanText);
 }
 
 

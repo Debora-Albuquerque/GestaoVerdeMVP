@@ -203,6 +203,18 @@ export function inicializarDadosDemo(): {
   return loadDemoData();
 }
 
+export function resetDemoData(): {
+  microareas: Microarea[];
+  reports: FieldReport[];
+} {
+  if (typeof window === 'undefined' || !window.localStorage) {
+    throw new Error('O armazenamento local não está disponível neste navegador.');
+  }
+  localStorage.setItem(LS_MICROAREAS_KEY, JSON.stringify(dadosFicticiosIniciais.microareas));
+  localStorage.setItem(LS_REPORTS_KEY, JSON.stringify(dadosFicticiosIniciais.relatos));
+  return loadDemoData();
+}
+
 export function loadDemoData(): {
   microareas: Microarea[];
   reports: FieldReport[];
