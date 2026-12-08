@@ -4,10 +4,11 @@ Aplicação web para apoiar o monitoramento de hortas e propriedades agrícolas,
 
 ## O que a aplicação oferece
 
-- **Acesso do produtor:** cadastro e login com Google ou e-mail e senha. Os dados da propriedade são associados à conta autenticada.
+- **Acesso direto:** sem cadastro ou login; o painel abre imediatamente.
 - **Microáreas:** consulta e cadastro de canteiros ou setores, com cultura, localização e situação. Uma conta nova recebe quatro microáreas de exemplo.
 - **Relatos de campo:** formulário guiado para registrar praga ou doença, intensidade, manejo atual e eficiência. É possível ditar as respostas usando o reconhecimento de voz do navegador, quando disponível.
-- **Análise do relato:** classificação local por palavras-chave e sugestões de manejo. No servidor, é possível habilitar análise generativa pelo OpenRouter; sem esse serviço, a aplicação usa a análise local.
+- **Áudios:** gravações e transcrições ficam salvas localmente no navegador e podem ser reproduzidas ou apagadas na aba Áudios.
+- **Análise do relato:** classificação local por palavras-chave e sugestões de manejo, sem envio do relato a serviços de IA.
 - **Prioridades:** painel de ocorrências abertas ordenadas por gravidade, com opção para marcá-las como resolvidas.
 - **Clima e risco fitossanitário:** previsão para a localização escolhida, com opção de usar o GPS do dispositivo. Os dados meteorológicos vêm da API Open-Meteo.
 - **Histórico e sazonalidade:** resumo de ocorrências por período, cultura e categoria, com exportação do histórico em CSV.
@@ -17,9 +18,8 @@ As classificações e recomendações servem como apoio ao monitoramento; não s
 ## Tecnologias
 
 - React, TypeScript, Vite e Tailwind CSS
-- Firebase Authentication e Cloud Firestore
-- Express para servir a aplicação e disponibilizar a rota de análise
-- OpenRouter para análise generativa opcional
+- `localStorage` e IndexedDB do navegador para persistência local
+- Express para servir a aplicação
 - Open-Meteo para previsão do tempo
 
 ## Executar localmente
@@ -33,21 +33,13 @@ bun run dev
 
 Abra <http://localhost:3000>. O comando inicia o servidor Express com o Vite em modo de desenvolvimento.
 
-### Firebase
+### Armazenamento e privacidade
 
-A aplicação usa a configuração em [`firebase-applet-config.json`](./firebase-applet-config.json). Para autenticação e persistência funcionarem, configure no projeto Firebase correspondente:
+Microáreas e relatos são guardados no `localStorage`; os áudios são guardados no IndexedDB do navegador. O aplicativo não os envia ao Firestore nem a um serviço de IA. O armazenamento local não é criptografado: qualquer pessoa com acesso ao mesmo perfil do navegador pode consultar ou apagar os dados. Limpar os dados do site também os remove. Use apenas em dispositivos confiáveis e não registre informações sensíveis.
 
-1. Ative Google e E-mail/Senha em **Authentication → Sign-in method**.
-2. Autorize o domínio usado para acessar a aplicação em **Authentication → Settings → Authorized domains**.
-3. Ative o Cloud Firestore e configure regras que restrinjam a leitura e a gravação dos documentos ao respectivo produtor autenticado.
+A previsão meteorológica usa a API Open-Meteo e recebe as coordenadas consultadas. O reconhecimento de voz depende do suporte do navegador e pode processar áudio fora do dispositivo; embora o áudio gravado e a transcrição sejam salvos localmente pelo aplicativo, a transcrição pelo navegador pode envolver serviços externos.
 
-O cliente usa as coleções `users`, `microareas` e `reports`. Revise as regras do Firestore antes de usar dados reais.
-
-### Análise generativa opcional
-
-No desenvolvimento local, a rota Express pode usar o OpenRouter. Defina `OPENROUTER_API_KEY` no ambiente do servidor; `APP_URL` é opcional e identifica a aplicação nas requisições ao provedor. Sem uma chave válida, a análise local por palavras-chave continua disponível.
-
-Não coloque chaves de provedores em arquivos servidos ao navegador nem as publique no repositório.
+O aplicativo não precisa de chaves de API nem de arquivo `.env`. Arquivos `.env*` permanecem ignorados pelo Git.
 
 ## Verificações
 
@@ -66,4 +58,4 @@ bun run build --mode github-pages
 
 O workflow [deploy-pages.yml](./.github/workflows/deploy-pages.yml) executa lint e build e publica o site após um push para `main`; também pode ser iniciado manualmente pelo GitHub Actions. Na primeira publicação, configure **Settings → Pages → Build and deployment → Source → GitHub Actions**.
 
-O GitHub Pages hospeda somente os arquivos estáticos: não executa o servidor Express nem a rota `/api/analyze-report`. Nesse modo, a análise do relato usa o classificador local por palavras-chave. Autenticação e dados ainda dependem da configuração do Firebase, e a previsão continua dependendo da API Open-Meteo.
+O GitHub Pages hospeda somente os arquivos estáticos. Os dados do aplicativo ficam no navegador do usuário; não há autenticação, Firestore ou rota de análise remota. A previsão continua dependendo da API Open-Meteo.
