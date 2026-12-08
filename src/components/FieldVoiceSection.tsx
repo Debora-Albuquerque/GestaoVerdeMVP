@@ -16,13 +16,14 @@ import {
 } from 'lucide-react';
 import type { Microarea, Severity, TreatmentEfficiency } from '../types';
 import {
-  analisarRelatoComIA,
+  analisarRelatoLocal,
   classifyEfficiencyFromSpeech,
   classifyGuidedWizardReport,
   getCategoryLabel,
   getEfficiencyLabel,
-  mapAiEfficiencyToInternal,
+  mapAnalysisEfficiencyToInternal,
 } from '../utils/agronomy';
+import { saveVoiceRecording } from '../utils/voiceRecordings';
 
 interface SpeechRecognitionAlternativeLike {
   transcript: string;
@@ -66,7 +67,6 @@ declare global {
 type WizardStep = 1 | 2 | 3 | 4 | 'review';
 
 interface FieldVoiceSectionProps {
-  isAuthenticated: boolean;
   microareas: Microarea[];
   selectedMicroareaId: string;
   onSelectMicroarea: (id: string) => void;
@@ -155,7 +155,6 @@ function efficiencyDotClass(eff: TreatmentEfficiency): string {
 }
 
 export function FieldVoiceSection({
-  isAuthenticated,
   microareas,
   selectedMicroareaId,
   onSelectMicroarea,
@@ -181,8 +180,8 @@ export function FieldVoiceSection({
   const [isRecording, setIsRecording] = useState(false);
   const [speechError, setSpeechError] = useState<string | null>(null);
   const [saveFeedback, setSaveFeedback] = useState<string | null>(null);
-  const [aiFeedback, setAiFeedback] = useState<string | null>(null);
-  const [aiAnalyzing, setAiAnalyzing] = useState(false);
+  const [analysisFeedback, setAnalysisFeedback] = useState<string | null>(null);
+  const [analysisRunning, setAnalysisRunning] = useState(false);
   const [saving, setSaving] = useState(false);
 
   const [newName, setNewName] = useState('');
@@ -193,6 +192,12 @@ export function FieldVoiceSection({
 
   const recognitionRef = useRef<SpeechRecognitionInstance | null>(null);
   const recordingStepRef = useRef<1 | 2 | 3 | 4>(1);
+  const mediaRecorderRef = useRef<MediaRecorder | null>(null);
+  const mediaStreamRef = useRef<MediaStream | null>(null);
+  const audioChunksRef = useRef<BlobPart[]>([]);
+  const recognizedTextRef = useRef('');
+  const recordingStartedAtRef = useRef(0);
+  const audioCaptureFinalizedRef = useRef(true);
   const manualSolutionEditedRef = useRef(false);
 
   const speechSupported =
@@ -250,19 +255,40 @@ export function FieldVoiceSection({
           // ignore cleanup error
         }
       }
+      if (mediaRecorderRef.current?.state === 'recording') {
+        mediaRecorderRef.current.stop();
+      } else {
+        mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+      }
     };
   }, []);
+
+  const finishAudioCapture = () => {
+    if (audioCaptureFinalizedRef.current) return;
+    audioCaptureFinalizedRef.current = true;
+    setIsRecording(false);
+    setInterimText('');
+
+    const recorder = mediaRecorderRef.current;
+    if (recorder?.state === 'recording') {
+      recorder.stop();
+    } else {
+      mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+    }
+    mediaRecorderRef.current = null;
+  };
 
   const stopVoiceRecording = () => {
     if (recognitionRef.current) {
       try {
         recognitionRef.current.stop();
       } catch {
-        // ignore stop error
+        finishAudioCapture();
       }
+    } else {
+      finishAudioCapture();
     }
-    setIsRecording(false);
-    setInterimText('');
   };
 
   const appendFinalTranscriptToStep = (targetStep: 1 | 2 | 3 | 4, text: string) => {
@@ -287,7 +313,7 @@ export function FieldVoiceSection({
     }
   };
 
-  const startVoiceRecording = (targetStep: 1 | 2 | 3 | 4) => {
+  const startVoiceRecording = async (targetStep: 1 | 2 | 3 | 4) => {
     setSpeechError(null);
     setSaveFeedback(null);
 
@@ -302,11 +328,56 @@ export function FieldVoiceSection({
     if (!SpeechCtor) return;
 
     try {
+      if (!navigator.mediaDevices?.getUserMedia || typeof MediaRecorder === 'undefined') {
+        throw new Error('A gravação de áudio não é compatível com este navegador.');
+      }
+
+      const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+      mediaStreamRef.current = stream;
+      audioChunksRef.current = [];
+      recognizedTextRef.current = '';
+      recordingStartedAtRef.current = Date.now();
+      audioCaptureFinalizedRef.current = false;
+      recordingStepRef.current = targetStep;
+
+      const recorder = new MediaRecorder(stream);
+      mediaRecorderRef.current = recorder;
+      recorder.ondataavailable = (event) => {
+        if (event.data.size > 0) audioChunksRef.current.push(event.data);
+      };
+      recorder.onstop = () => {
+        stream.getTracks().forEach((track) => track.stop());
+        mediaStreamRef.current = null;
+        const audio = new Blob(audioChunksRef.current, {
+          type: recorder.mimeType || 'audio/webm',
+        });
+        if (audio.size === 0) return;
+
+        const stepLabels: Record<1 | 2 | 3 | 4, string> = {
+          1: 'Praga ou doença',
+          2: 'Contagem ou intensidade',
+          3: 'Combate atual',
+          4: 'Eficiência',
+        };
+        void saveVoiceRecording({
+          audio,
+          transcript: recognizedTextRef.current.trim(),
+          step: stepLabels[recordingStepRef.current],
+          createdAtMs: recordingStartedAtRef.current,
+          durationMs: Date.now() - recordingStartedAtRef.current,
+        }).catch((err: unknown) => {
+          setSpeechError(
+            err instanceof Error
+              ? err.message
+              : 'Não foi possível salvar a gravação neste navegador.'
+          );
+        });
+      };
+
       const recognition = new SpeechCtor();
       recognition.lang = 'pt-BR';
       recognition.continuous = true;
       recognition.interimResults = true;
-      recordingStepRef.current = targetStep;
 
       recognition.onresult = (event) => {
         let finalAdded = '';
@@ -321,6 +392,10 @@ export function FieldVoiceSection({
         }
 
         if (finalAdded.trim()) {
+          recognizedTextRef.current = [
+            recognizedTextRef.current,
+            finalAdded.trim(),
+          ].filter(Boolean).join(' ');
           appendFinalTranscriptToStep(recordingStepRef.current, finalAdded);
         }
         setInterimText(interim);
@@ -341,20 +416,31 @@ export function FieldVoiceSection({
         } else if (event.error !== 'aborted') {
           setSpeechError(`Erro na captação de voz (${event.error}).`);
         }
-        setIsRecording(false);
-        setInterimText('');
+        finishAudioCapture();
       };
 
       recognition.onend = () => {
-        setIsRecording(false);
-        setInterimText('');
+        finishAudioCapture();
       };
 
       recognitionRef.current = recognition;
+      recorder.start();
       recognition.start();
       setIsRecording(true);
-    } catch {
-      setSpeechError('Não foi possível iniciar o microfone neste dispositivo.');
+    } catch (err) {
+      if (mediaRecorderRef.current?.state === 'recording') {
+        mediaRecorderRef.current.stop();
+      }
+      recognitionRef.current?.stop();
+      mediaStreamRef.current?.getTracks().forEach((track) => track.stop());
+      mediaStreamRef.current = null;
+      mediaRecorderRef.current = null;
+      audioCaptureFinalizedRef.current = true;
+      setSpeechError(
+        err instanceof Error
+          ? err.message
+          : 'Não foi possível iniciar a gravação neste dispositivo.'
+      );
       setIsRecording(false);
     }
   };
@@ -363,7 +449,7 @@ export function FieldVoiceSection({
     if (isRecording) {
       stopVoiceRecording();
     } else {
-      startVoiceRecording(targetStep);
+      void startVoiceRecording(targetStep);
     }
   };
 
@@ -376,7 +462,7 @@ export function FieldVoiceSection({
     setTreatmentEfficiency(null);
     setEfficiencySpeechNote('');
     setRecommendedSolution('');
-    setAiFeedback(null);
+    setAnalysisFeedback(null);
     setSpeechError(null);
     manualSolutionEditedRef.current = false;
   };
@@ -387,24 +473,24 @@ export function FieldVoiceSection({
     setStep(nextStep);
   };
 
-  const handleAiAnalyze = async (sourceText: string, mode: 'fromStep1' | 'fromReview') => {
+  const handleLocalAnalysis = async (sourceText: string, mode: 'fromStep1' | 'fromReview') => {
     const cleanText = sourceText.trim();
     setSpeechError(null);
     setSaveFeedback(null);
-    setAiFeedback(null);
+    setAnalysisFeedback(null);
 
     if (cleanText.length < 3) {
-      setSpeechError('Descreva ou grave o relato antes de solicitar a análise agronômica por IA.');
+      setSpeechError('Descreva ou grave o relato antes de solicitar a análise local.');
       return;
     }
 
     if (isRecording) stopVoiceRecording();
 
-    setAiAnalyzing(true);
+    setAnalysisRunning(true);
     try {
-      const result = await analisarRelatoComIA(cleanText, selectedMicroarea?.name);
-      const { analysis, provider, warning } = result;
-      const mappedEff = mapAiEfficiencyToInternal(analysis.eficiencia);
+      const result = await analisarRelatoLocal(cleanText);
+      const { analysis, warning } = result;
+      const mappedEff = mapAnalysisEfficiencyToInternal(analysis.eficiencia);
 
       if (mode === 'fromStep1') {
         setPestProblem(analysis.pragaDoenca);
@@ -423,17 +509,13 @@ export function FieldVoiceSection({
         setRecommendedSolution(analysis.recomendacaoSolucao);
       }
 
-      setAiFeedback(
-        provider === 'openrouter'
-          ? 'Análise agronômica aplicada via IA OpenRouter.'
-          : warning || 'Análise aplicada pelo motor agronômico local.'
-      );
+      setAnalysisFeedback(warning || 'Análise aplicada localmente por palavras-chave.');
     } catch (err) {
       setSpeechError(
-        err instanceof Error ? err.message : 'Não foi possível analisar o relato com IA.'
+        err instanceof Error ? err.message : 'Não foi possível analisar o relato localmente.'
       );
     } finally {
-      setAiAnalyzing(false);
+      setAnalysisRunning(false);
     }
   };
 
@@ -494,7 +576,7 @@ export function FieldVoiceSection({
     wizardClassification.severity,
   ]);
 
-  const handleSendToCloud = async () => {
+  const handleSaveLocally = async () => {
     setSaveFeedback(null);
     setSpeechError(null);
 
@@ -511,7 +593,7 @@ export function FieldVoiceSection({
       recommendedSolution.trim() || wizardClassification.suggestedSolution;
 
     if (cleanProblem.length < 2 || cleanCount.length < 2 || cleanTreatment.length < 2) {
-      setSpeechError('Complete as etapas 1, 2 e 3 antes de enviar para a nuvem.');
+      setSpeechError('Complete as etapas 1, 2 e 3 antes de salvar o relato.');
       return;
     }
 
@@ -531,11 +613,7 @@ export function FieldVoiceSection({
         longitude: activeCoords.longitude,
       });
       resetWizard();
-      setSaveFeedback(
-        isAuthenticated
-          ? `Relato consolidado enviado para a nuvem (${selectedMicroarea.name}).`
-          : `Relato salvo no painel (${selectedMicroarea.name}).`
-      );
+      setSaveFeedback(`Relato salvo neste navegador (${selectedMicroarea.name}).`);
     } catch (err) {
       setSpeechError(err instanceof Error ? err.message : 'Erro ao enviar relato.');
     } finally {
@@ -606,7 +684,6 @@ export function FieldVoiceSection({
             Registro em 4 Etapas
           </h2>
         </div>
-
         <button
           type="button"
           onClick={() => onToggleNewForm(!showNewForm)}
@@ -616,6 +693,9 @@ export function FieldVoiceSection({
           {showNewForm ? 'Fechar' : 'Nova Microárea'}
         </button>
       </div>
+      <p className="text-[11px] text-slate-500">
+        O áudio é salvo neste navegador. O reconhecimento de voz pode ser processado pelo serviço do navegador.
+      </p>
 
       {/* Formulário inline opcional de Nova Microárea */}
       {showNewForm && (
@@ -696,7 +776,7 @@ export function FieldVoiceSection({
           >
             Microárea monitorada
           </label>
-          {isAuthenticated && microareas.length === 0 ? (
+          {microareas.length === 0 ? (
             <button
               type="button"
               onClick={handleSeedClick}
@@ -1007,14 +1087,12 @@ export function FieldVoiceSection({
               ) : (
                 <button
                   type="button"
-                  onClick={() => handleAiAnalyze(effectiveProblem, 'fromStep1')}
-                  disabled={aiAnalyzing || effectiveProblem.trim().length < 3}
+                  onClick={() => handleLocalAnalysis(effectiveProblem, 'fromStep1')}
+                  disabled={analysisRunning || effectiveProblem.trim().length < 3}
                   className="min-h-[44px] px-3.5 py-2 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-xs sm:text-sm font-semibold rounded-xl flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
                 >
                   <Sparkles className="w-4 h-4 shrink-0 text-emerald-700" />
-                  <span>
-                    {aiAnalyzing ? 'Analisando relato...' : 'Preencher etapas com IA'}
-                  </span>
+                  <span>                  {analysisRunning ? 'Analisando relato...' : 'Preencher etapas automaticamente'}</span>
                 </button>
               )}
 
@@ -1053,12 +1131,12 @@ export function FieldVoiceSection({
                 </label>
                 <button
                   type="button"
-                  onClick={() => handleAiAnalyze(consolidatedTranscript, 'fromReview')}
-                  disabled={aiAnalyzing}
+                  onClick={() => handleLocalAnalysis(consolidatedTranscript, 'fromReview')}
+                  disabled={analysisRunning}
                   className="min-h-[36px] px-3 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-900 border border-emerald-200 text-xs font-semibold rounded-lg flex items-center gap-1.5 transition-colors disabled:opacity-50"
                 >
                   <Sparkles className="w-3.5 h-3.5 shrink-0 text-emerald-700" />
-                  <span>{aiAnalyzing ? 'Refinando...' : 'Refinar com IA'}</span>
+                  <span>{analysisRunning ? 'Refinando...' : 'Refinar análise local'}</span>
                 </button>
               </div>
               <textarea
@@ -1086,12 +1164,12 @@ export function FieldVoiceSection({
 
               <button
                 type="button"
-                onClick={handleSendToCloud}
+                onClick={handleSaveLocally}
                 disabled={saving}
                 className="flex-1 min-h-[48px] px-5 py-2.5 bg-emerald-700 hover:bg-emerald-800 text-white text-sm sm:text-base font-bold rounded-xl shadow-sm flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
               >
                 <Send className="w-4 h-4 shrink-0" />
-                <span>{saving ? 'Enviando para a nuvem...' : 'Enviar Relato para a Nuvem'}</span>
+                <span>{saving ? 'Salvando neste navegador...' : 'Salvar Relato neste Navegador'}</span>
               </button>
             </div>
           </div>
@@ -1167,10 +1245,10 @@ export function FieldVoiceSection({
           </div>
         )}
 
-        {aiFeedback && (
+        {analysisFeedback && (
           <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs sm:text-sm text-emerald-950 flex items-center gap-2">
             <Sparkles className="w-4 h-4 shrink-0 text-emerald-700" />
-            <span>{aiFeedback}</span>
+            <span>{analysisFeedback}</span>
           </div>
         )}
 
