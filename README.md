@@ -8,7 +8,7 @@ Aplicação web para apoiar o monitoramento de hortas e propriedades agrícolas,
 - **Microáreas:** consulta e cadastro de canteiros ou setores, com cultura, localização e situação. Uma conta nova recebe quatro microáreas de exemplo.
 - **Relatos de campo:** formulário guiado para registrar praga ou doença, intensidade, manejo atual e eficiência. É possível ditar as respostas usando o reconhecimento de voz do navegador, quando disponível.
 - **Áudios:** gravações e transcrições ficam salvas localmente no navegador e podem ser reproduzidas ou apagadas na aba Áudios.
-- **Análise do relato:** classificação local por palavras-chave e sugestões de manejo, sem envio do relato a serviços de IA.
+- **Análise do relato:** classificação local por palavras-chave e sugestões de manejo.
 - **Prioridades:** painel de ocorrências abertas ordenadas por gravidade, com opção para marcá-las como resolvidas.
 - **Clima e risco fitossanitário:** previsão para a localização escolhida, com opção de usar o GPS do dispositivo. Os dados meteorológicos vêm da API Open-Meteo.
 - **Histórico e sazonalidade:** resumo de ocorrências por período, cultura e categoria, com exportação do histórico em CSV.
@@ -35,7 +35,7 @@ Abra <http://localhost:3000>. O comando inicia o servidor Express com o Vite em 
 
 ### Armazenamento e privacidade
 
-Microáreas e relatos são guardados no `localStorage`; os áudios são guardados no IndexedDB do navegador. O aplicativo não os envia ao Firestore nem a um serviço de IA. O armazenamento local não é criptografado: qualquer pessoa com acesso ao mesmo perfil do navegador pode consultar ou apagar os dados. Limpar os dados do site também os remove. Use apenas em dispositivos confiáveis e não registre informações sensíveis.
+Microáreas e relatos são guardados no `localStorage`; os áudios são guardados no IndexedDB do navegador. Os dados não são enviados ao Firestore. O armazenamento local não é criptografado: qualquer pessoa com acesso ao mesmo perfil do navegador pode consultar ou apagar os dados. Limpar os dados do site também os remove. Use apenas em dispositivos confiáveis e não registre informações sensíveis.
 
 A previsão meteorológica usa a API Open-Meteo e recebe as coordenadas consultadas. O reconhecimento de voz depende do suporte do navegador e pode processar áudio fora do dispositivo; embora o áudio gravado e a transcrição sejam salvos localmente pelo aplicativo, a transcrição pelo navegador pode envolver serviços externos.
 
